@@ -331,6 +331,66 @@ export default function MaintenanceDashboard() {
   const [showAllEvents, setShowAllEvents] = useState(false);
   const [woSearch, setWoSearch] = useState("");
 
+  /* ---------------- Conexión con el backend (guardado real) ---------------- */
+  const [apiUrl, setApiUrl] = useState("http://127.0.0.1:8000");
+  const [estacionCodigo, setEstacionCodigo] = useState("PS1");
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [sesion, setSesion] = useState(null); // { access, usuario:{username,rol,...} }
+  const [loginError, setLoginError] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [resultadoGuardado, setResultadoGuardado] = useState(null);
+
+  const iniciarSesion = async () => {
+    setLoginError("");
+    try {
+      const res = await fetch(`${apiUrl}/api/auth/token/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: loginUser, password: loginPass }),
+      });
+      if (!res.ok) throw new Error("Usuario o contraseña incorrectos.");
+      const data = await res.json();
+      setSesion({ access: data.access, usuario: data.usuario });
+    } catch (e) {
+      setLoginError(e.message || "No se pudo conectar con el servidor.");
+    }
+  };
+  const cerrarSesion = () => { setSesion(null); setResultadoGuardado(null); };
+
+  const guardarEnServidor = async () => {
+    if (!sesion) return;
+    setGuardando(true);
+    setResultadoGuardado(null);
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${sesion.access}` };
+    const limpiar = (arr) => arr.map(({ id, ...resto }) => resto);
+    try {
+      const [rEventos, rPrograma, rWO] = await Promise.all([
+        events.length
+          ? fetch(`${apiUrl}/api/eventos/carga-masiva/${estacionCodigo}/`, { method: "POST", headers, body: JSON.stringify(limpiar(events)) })
+          : Promise.resolve(null),
+        programaItems.length
+          ? fetch(`${apiUrl}/api/programa/carga-masiva/${estacionCodigo}/`, { method: "POST", headers, body: JSON.stringify(limpiar(programaItems)) })
+          : Promise.resolve(null),
+        ordenesWO.length
+          ? fetch(`${apiUrl}/api/wo/carga-masiva/${estacionCodigo}/`, { method: "POST", headers, body: JSON.stringify(limpiar(ordenesWO)) })
+          : Promise.resolve(null),
+      ]);
+      const leer = async (r) => (r ? await r.json() : null);
+      const [dEventos, dPrograma, dWO] = await Promise.all([leer(rEventos), leer(rPrograma), leer(rWO)]);
+      setResultadoGuardado({
+        ok: true,
+        eventos: dEventos?.creados ?? 0,
+        programa: dPrograma?.creados ?? 0,
+        wo: dWO?.creados ?? 0,
+      });
+    } catch (e) {
+      setResultadoGuardado({ ok: false, error: e.message || "No se pudo guardar." });
+    } finally {
+      setGuardando(false);
+    }
+  };
+
   const aplicarEventos = () => setEvents(parseEventos(eventosRaw));
   const aplicarPrograma = () => setProgramaItems(parsePrograma(programaRaw));
   const aplicarWO = () => setOrdenesWO(parseWO(woRaw));
@@ -615,7 +675,43 @@ export default function MaintenanceDashboard() {
         {tab === "carga" && (
           <div className="space-y-4">
             <div className="text-xs text-stone-600 bg-stone-100 border border-dashed border-stone-300 rounded-md p-3">
-              En Excel, selecciona el rango de columnas (con o sin encabezado) de cada pestaña, cópialo (Ctrl+C) y pégalo (Ctrl+V) en el cuadro correspondiente. No se sube ningún archivo ni se guarda en un servidor — todo se procesa en tu navegador.
+              En Excel, selecciona el rango de columnas (con o sin encabezado) de cada pestaña, cópialo (Ctrl+C) y pégalo (Ctrl+V) en el cuadro correspondiente. "Procesar" calcula los dashboards al instante; "Guardar en el servidor" además lo deja guardado para todo tu equipo.
+            </div>
+
+            <div className="bg-white border border-stone-200 shadow-sm rounded-lg p-4">
+              <h3 className="text-sm font-semibold uppercase tracking-wide mb-2">Conexión con el servidor</h3>
+              {!sesion ? (
+                <div className="space-y-2">
+                  <div className="grid md:grid-cols-2 gap-2">
+                    <label className="text-xs text-stone-500">URL del backend
+                      <input type="text" value={apiUrl} onChange={e=>setApiUrl(e.target.value)} placeholder="https://tu-backend.onrender.com"
+                        className="mt-1 w-full bg-stone-50 border border-stone-300 rounded px-2 py-1.5 text-sm" />
+                    </label>
+                    <label className="text-xs text-stone-500">Código de estación
+                      <input type="text" value={estacionCodigo} onChange={e=>setEstacionCodigo(e.target.value)}
+                        className="mt-1 w-full bg-stone-50 border border-stone-300 rounded px-2 py-1.5 text-sm" />
+                    </label>
+                  </div>
+                  <div className="grid md:grid-cols-2 gap-2">
+                    <input type="text" placeholder="Usuario" value={loginUser} onChange={e=>setLoginUser(e.target.value)}
+                      className="bg-stone-50 border border-stone-300 rounded px-2 py-1.5 text-sm" />
+                    <input type="password" placeholder="Contraseña" value={loginPass} onChange={e=>setLoginPass(e.target.value)}
+                      className="bg-stone-50 border border-stone-300 rounded px-2 py-1.5 text-sm" />
+                  </div>
+                  {loginError && <div className="text-xs text-red-600">{loginError}</div>}
+                  <button onClick={iniciarSesion} className="text-xs font-semibold text-white rounded-md px-4 py-2"
+                    style={{background:"#04cec9"}}>
+                    Iniciar sesión
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="text-sm text-stone-700">
+                    Conectado como <b>{sesion.usuario.username}</b> <span className="text-xs text-stone-400">({sesion.usuario.rol})</span> · Estación <b>{estacionCodigo}</b>
+                  </div>
+                  <button onClick={cerrarSesion} className="text-xs text-stone-500 hover:text-red-600 underline">Cerrar sesión</button>
+                </div>
+              )}
             </div>
 
             <PasteBox label="DATA EVENTOS" sheetLabel="DATA EVENTOS" count={events.length}
@@ -634,6 +730,27 @@ export default function MaintenanceDashboard() {
               style={{background:"linear-gradient(90deg, #FCAF45, #FF6600 35%, #E1306C 75%, #8134AF)"}}>
               Procesar y generar dashboards
             </button>
+
+            {sesion && (
+              <div>
+                <button onClick={guardarEnServidor} disabled={guardando || (!events.length && !programaItems.length && !ordenesWO.length)}
+                  className="w-full text-white font-bold text-sm uppercase tracking-wide rounded-lg py-3 shadow-sm hover:shadow-md transition-shadow disabled:opacity-50"
+                  style={{background:"#04cec9"}}>
+                  {guardando ? "Guardando..." : "Guardar en el servidor"}
+                </button>
+                {resultadoGuardado && (
+                  resultadoGuardado.ok ? (
+                    <div className="text-xs text-teal-700 bg-teal-50 border border-teal-200 rounded-md p-2 mt-2">
+                      Guardado: {resultadoGuardado.eventos} eventos · {resultadoGuardado.programa} órdenes de programa · {resultadoGuardado.wo} órdenes SAP.
+                    </div>
+                  ) : (
+                    <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-md p-2 mt-2">
+                      Error al guardar: {resultadoGuardado.error}
+                    </div>
+                  )
+                )}
+              </div>
+            )}
           </div>
         )}
 
